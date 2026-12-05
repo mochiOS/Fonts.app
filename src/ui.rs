@@ -782,18 +782,42 @@ impl FamilyList {
             .or_default()
             .clone();
         let pending = self.core.pending.clone();
+        let styles = family.faces.len();
+        let description = if styles == 1 { "1 style".into() } else { format!("{styles} styles") };
         ListRow::with_interaction(interaction, &family.name)
-            .subtitle(format!("{} styles", family.faces.len()))
+            .subtitle(description)
+            .single_line(true)
             .selected(selected)
             .adjacent_rows(position > 0, position + 1 < count)
             .on_select(move || pending.set(Some(action.clone())))
+    }
+
+    fn row_stride(width: f32, context: &mut MeasureContext<'_>) -> f32 {
+        let theme = context.theme;
+        let label_width = (width - 2.0 * theme.spacing.small).max(0.0);
+        // Single-line titles and subtitles share an intrinsic height across the list.
+        let prototype = ListRow::new("M").subtitle("M").single_line(true);
+        let row = prototype.measure(
+            Constraints::loose(Size::new(label_width, f32::INFINITY)),
+            context,
+        );
+        (row.height + theme.spacing.extra_small * 0.5).max(theme.layout.settings_row_height)
+    }
+
+    fn row_bounds(bounds: Rect, index: usize, stride: f32, theme: &Theme) -> Rect {
+        rect(
+            bounds.origin.x + theme.spacing.small,
+            bounds.origin.y + index as f32 * stride,
+            (bounds.size.width - theme.spacing.small * 2.0).max(0.0),
+            stride - theme.spacing.extra_small * 0.5,
+        )
     }
 }
 impl View for FamilyList {
     fn measure(&self, c: Constraints, context: &mut MeasureContext<'_>) -> Size {
         c.constrain(Size::new(
             c.maximum.width,
-            self.entries().len().max(1) as f32 * context.theme.layout.settings_row_height,
+            self.entries().len().max(1) as f32 * Self::row_stride(c.maximum.width, context),
         ))
     }
     fn paint(&self, b: Rect, c: &mut PaintContext<'_>) {
@@ -815,14 +839,16 @@ impl View for FamilyList {
                 c,
             );
         }
+        let stride = Self::row_stride(
+            b.size.width,
+            &mut MeasureContext {
+                theme: c.theme,
+                typography: c.typography,
+                text_measurer: c.text_measurer,
+            },
+        );
         for (row, index) in entries.iter().enumerate() {
-            let row_height = c.theme.layout.settings_row_height;
-            let bounds = rect(
-                b.origin.x + c.theme.spacing.small,
-                b.origin.y + row as f32 * row_height,
-                b.size.width - c.theme.spacing.small * 2.0,
-                row_height - c.theme.spacing.extra_small * 0.5,
-            );
+            let bounds = Self::row_bounds(b, row, stride, c.theme);
             if bounds.intersection(self.viewport).is_some() {
                 self.row(*index, row, entries.len()).paint(bounds, c);
             }
@@ -831,15 +857,9 @@ impl View for FamilyList {
     fn handle_event(&self, b: Rect, e: &ViewEvent, c: &mut EventContext<'_>) -> EventResult {
         let mut result = EventResult::Ignored;
         let entries = self.entries();
+        let stride = Self::row_stride(b.size.width, &mut c.measure_context());
         for (row, index) in entries.iter().enumerate() {
-            let theme = c.theme();
-            let row_height = theme.layout.settings_row_height;
-            let bounds = rect(
-                b.origin.x + theme.spacing.small,
-                b.origin.y + row as f32 * row_height,
-                b.size.width - theme.spacing.small * 2.0,
-                row_height - theme.spacing.extra_small * 0.5,
-            );
+            let bounds = Self::row_bounds(b, row, stride, c.theme());
             if bounds.intersection(self.viewport).is_some() {
                 result = result.merge(
                     self.row(*index, row, entries.len())
@@ -1267,14 +1287,19 @@ mod tests {
         for theme in [Theme::LIGHT, Theme::DARK] {
             // Only two middle rows intersect the viewport. They must not acquire
             // the first/last corners just because the outer rows are offscreen.
+            let mut measurer = TextMeasurer::new();
+            let stride = FamilyList::row_stride(300.0, &mut MeasureContext {
+                theme: &theme,
+                typography: &theme.typography,
+                text_measurer: &mut measurer,
+            });
             let family_list = FamilyList {
                 core: view.core.clone(),
-                viewport: rect(0.0, ROW + 1.0, 300.0, ROW * 2.0 - 2.0),
+                viewport: rect(0.0, stride + 1.0, 300.0, stride * 2.0 - 2.0),
             };
             let mut commands = DisplayList::new();
-            let mut measurer = TextMeasurer::new();
             family_list.paint(
-                rect(0.0, 0.0, 300.0, ROW * 4.0),
+                rect(0.0, 0.0, 300.0, stride * 4.0),
                 &mut PaintContext::new(&mut commands, &theme, &theme.typography, &mut measurer),
             );
             let clips: Vec<_> = commands
@@ -1667,6 +1692,50 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn font_family_subtitles_fit_material_rows_and_keep_the_same_hit_geometry() {
+        use appcore::viewkit::platform::PointerButton;
+        for appearance in [Theme::MATERIAL_LIGHT, Theme::MATERIAL_DARK] {
+            for scale in [1.0, 24.0 / 13.0] {
+                let mut theme = appearance;
+                theme.typography.label.size *= scale;
+                theme.typography.label.line_height *= scale;
+                theme.typography.caption.size *= scale;
+                theme.typography.caption.line_height *= scale;
+                let view = fixture();
+                let viewport = rect(0.0, 0.0, 250.0, 180.0);
+                let family_list = FamilyList { core: view.core.clone(), viewport };
+                let mut text = TextMeasurer::new();
+                let mut nodes = Vec::new();
+                let mut list = DisplayList::new();
+                family_list.paint(
+                    viewport,
+                    &mut PaintContext::new(&mut list, &theme, &theme.typography, &mut text)
+                        .with_accessibility_nodes(&mut nodes),
+                );
+                let row = nodes.iter().find(|node| node.role == AccessibilityRole::ListItem)
+                    .expect("the first visible family");
+                let subtitle = list.commands().iter().find_map(|cmd| match cmd {
+                    DrawCommand::DrawText { command } if command.text == "1 style"
+                        || command.text.ends_with(" styles") => Some(command),
+                    _ => None,
+                }).expect("the first family's style count");
+                let row_bottom = row.bounds.origin.y + row.bounds.size.height;
+                assert!(subtitle.bounds.origin.y + subtitle.line_height <= row_bottom + 0.01);
+                let position = Point::new(row.bounds.origin.x + 10.0, row_bottom - 1.0);
+                let mut events = EventContext::new(&theme, &theme.typography, &mut text);
+                for event in [
+                    ViewEvent::PointerPressed { position, button: PointerButton::Primary },
+                    ViewEvent::PointerReleased { position, button: PointerButton::Primary },
+                ] {
+                    family_list.handle_event(viewport, &event, &mut events);
+                }
+                let action = view.core.pending.take();
+                assert_eq!(action, Some(Action::Family(row.label.clone().unwrap())));
+            }
+        }
+    }
+
     #[test]
     fn virtualized_family_selection_survives_window_activation_changes() {
         let view = fixture();
