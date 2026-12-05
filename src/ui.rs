@@ -1,5 +1,6 @@
-use crate::model::{self, FaceKey, Filter, Model};
+use crate::model::{FaceKey, Filter, Model};
 use appcore::fonts::{self, Catalogue, FontFile, Locations};
+use appcore::localization::Language;
 use appcore::prelude::*;
 use appcore::viewkit::{
     edge_insets::EdgeInsets,
@@ -48,6 +49,7 @@ enum Incoming {
     Delegated(document::OpenedDocument),
 }
 struct Core {
+    language: Language,
     model: RefCell<Model>,
     locations: Locations,
     pending: Rc<Cell<Option<Action>>>,
@@ -71,6 +73,18 @@ struct Core {
     toolbar: ActionToolbarState<Action>,
 }
 impl Core {
+    fn text<'a>(&self, english: &'a str, japanese: &'a str) -> &'a str {
+        self.language.text(english, japanese)
+    }
+
+    fn scope_label(&self, scope: fonts::Scope) -> &'static str {
+        match scope {
+            fonts::Scope::System => self.text("System", "システム"),
+            fonts::Scope::Shared => self.text("Shared", "共有"),
+            fonts::Scope::User => self.text("User", "ユーザー"),
+        }
+    }
+
     fn button(&self, label: impl Into<String>, action: Action) -> Button {
         let state = self
             .buttons
@@ -95,6 +109,7 @@ impl Core {
             .map(|(file, _)| file.clone());
         let confirmed = self.removal.borrow_mut().take();
         let locations = self.locations.clone();
+        let language = self.language;
         let incoming = if action == Action::OpenDocument {
             self.incoming.borrow_mut().take()
         } else {
@@ -111,7 +126,7 @@ impl Core {
                 let operation = match action {
                     Action::OpenDocument => (|| {
                         let opened = match incoming
-                            .ok_or_else(|| std::io::Error::other("No font file was supplied."))?
+                            .ok_or_else(|| std::io::Error::other(language.text("No font file was supplied.", "フォントファイルが指定されていません。")))?
                         {
                             Incoming::Path(path) => fonts::FontPreview::open(&locations, &path)?,
                             Incoming::Delegated(document) => {
@@ -121,46 +136,52 @@ impl Core {
                             }
                         };
                         preview = Some(opened);
-                        Ok("Preview only. Choose Install to add this font.".to_string())
+                        Ok(language.text("Preview only. Choose Install to add this font.", "プレビュー表示です。このフォントを使うにはインストールしてください。").to_string())
                     })(),
                     Action::InstallPreview => current_preview
                         .as_ref()
-                        .ok_or_else(|| std::io::Error::other("Open a font file first."))
+                        .ok_or_else(|| std::io::Error::other(language.text("Open a font file first.", "先にフォントファイルを開いてください。")))
                         .and_then(|preview| preview.install(&locations))
                         .map(|file| {
                             preferred = file.faces.first().map(|face| FaceKey::new(&file, face));
-                            format!("Installed {}.", file.faces[0].family)
+                            match language {
+                                Language::English => format!("Installed {}.", file.faces[0].family),
+                                Language::Japanese => format!("{}をインストールしました。", file.faces[0].family),
+                            }
                         }),
-                    Action::Refresh => Ok("Font library refreshed.".to_string()),
+                    Action::Refresh => Ok(language.text("Font library refreshed.", "フォントライブラリを更新しました。").to_string()),
                     Action::InstallPath(path) => fonts::install(&locations, &path).map(|file| {
                         preferred = file.faces.first().map(|face| FaceKey::new(&file, face));
-                        format!("Installed {}.", file.faces[0].family)
+                        match language {
+                                Language::English => format!("Installed {}.", file.faces[0].family),
+                                Language::Japanese => format!("{}をインストールしました。", file.faces[0].family),
+                            }
                     }),
                     Action::Toggle => selected
                         .as_ref()
-                        .ok_or_else(|| std::io::Error::other("Select a user font first."))
+                        .ok_or_else(|| std::io::Error::other(language.text("Select a user font first.", "ユーザーフォントを選択してください。")))
                         .and_then(|file| {
                             fonts::set_enabled(&locations, file, !file.enabled).map(|_| {
                                 if file.enabled {
-                                    "Font disabled."
+                                    language.text("Font disabled.", "フォントを無効にしました。")
                                 } else {
-                                    "Font enabled."
+                                    language.text("Font enabled.", "フォントを有効にしました。")
                                 }
                                 .into()
                             })
                         }),
                     Action::ConfirmRemove => confirmed
                         .as_ref()
-                        .ok_or_else(|| std::io::Error::other("Removal was cancelled."))
+                        .ok_or_else(|| std::io::Error::other(language.text("Removal was cancelled.", "削除をキャンセルしました。")))
                         .and_then(|file| {
-                            fonts::remove(&locations, file).map(|_| "Font file removed.".into())
+                            fonts::remove(&locations, file).map(|_| language.text("Font file removed.", "フォントファイルを削除しました。").into())
                         }),
                     _ => return,
                 };
                 let (notice, error) = match operation {
                     Ok(message) => (message, None),
                     Err(error) => (
-                        "Font library was not changed as requested.".into(),
+                        language.text("Font library was not changed as requested.", "フォントライブラリを変更できませんでした。").into(),
                         Some(error.to_string()),
                     ),
                 };
@@ -177,7 +198,8 @@ impl Core {
             Err(error) => {
                 let mut model = self.model.borrow_mut();
                 model.loading = false;
-                model.notice = format!("Could not start font operation: {error}");
+                model.notice = self.text("Could not start font operation.", "フォントの処理を開始できませんでした。").into();
+                self.alert.present_error(&model.notice, error.to_string());
             }
         }
     }
@@ -224,11 +246,11 @@ impl Core {
                 model.notice = if model.catalogue.warnings.is_empty() {
                     work.notice
                 } else {
-                    format!("{} Some font files were skipped.", work.notice)
+                    format!("{} {}", work.notice,
+                        self.text("Some font files were skipped.", "一部のフォントファイルをスキップしました。"))
                 };
                 if let Some(error) = work.error {
-                    model.notice = error.clone();
-                    self.alert.present_error("Font operation failed", error);
+                    self.alert.present_error(self.text("Font operation failed", "フォントの処理に失敗しました"), error);
                 }
                 let names = model
                     .families
@@ -245,7 +267,7 @@ impl Core {
                 self.receiver.borrow_mut().take();
                 let mut model = self.model.borrow_mut();
                 model.loading = false;
-                model.notice = "The font operation stopped. Try Refresh again.".into();
+                model.notice = self.text("The font operation stopped. Try Refresh again.", "フォントの処理が停止しました。再読み込みしてください。").into();
             }
             _ => {}
         }
@@ -441,14 +463,18 @@ impl FontsView {
     pub fn open_error(&self, message: String) {
         self.core
             .alert
-            .present_error("The font could not be opened.", message);
+            .present_error(self.core.text("The font could not be opened.", "フォントを開けませんでした。"), message);
     }
+    pub fn window_title(&self) -> &'static str {
+        self.core.text("Fonts", "フォント")
+    }
+
     pub fn new() -> Self {
-        let view = Self::with_model(Model::new(), Locations::current());
+        let view = Self::with_model(Model::new(), Locations::current(), Language::current());
         let pending = view.core.pending.clone();
         *view.core.panel.borrow_mut() = Some(OpenPanel::new(
             OpenPanelOptions {
-                title: "Install Font".into(),
+                title: view.core.text("Install Font", "フォントをインストール").into(),
                 allowed_content_types: ["font/ttf", "font/otf", "font/collection"]
                     .into_iter()
                     .map(|s| ContentType::parse(s).unwrap())
@@ -463,11 +489,12 @@ impl FontsView {
         view.core.start(Action::Refresh);
         view
     }
-    fn with_model(model: Model, locations: Locations) -> Self {
+    fn with_model(model: Model, locations: Locations, language: Language) -> Self {
         let specimen = TextFieldInteractionState::new();
-        specimen.set_value(ENGLISH);
+        specimen.set_value(language.text(ENGLISH, JAPANESE));
         Self {
             core: Rc::new(Core {
+                language,
                 model: RefCell::new(model),
                 locations,
                 pending: Rc::new(Cell::new(None)),
@@ -499,17 +526,17 @@ impl FontsView {
             toolbar = toolbar.leading(
                 Action::Back,
                 self.core
-                    .button("Fonts", Action::Back)
+                    .button(self.window_title(), Action::Back)
                     .leading_symbol(SymbolName::ChevronLeft),
             );
         } else {
-            toolbar = toolbar.title("Fonts");
+            toolbar = toolbar.title(self.window_title());
         }
         toolbar
             .trailing(
                 Action::Install,
                 self.core
-                    .button("Install Font…", Action::Install)
+                    .button(self.core.text("Install Font…", "フォントをインストール…"), Action::Install)
                     .leading_symbol(SymbolName::Plus)
                     .enabled(!busy && self.core.locations.user.is_some()),
             )
@@ -518,13 +545,13 @@ impl FontsView {
                 self.core
                     .button("", Action::Refresh)
                     .leading_symbol(SymbolName::Refresh)
-                    .accessibility_label("Refresh font library")
+                    .accessibility_label(self.core.text("Refresh font library", "フォントライブラリを再読み込み"))
                     .enabled(!busy),
             )
     }
     fn search(&self) -> TextField {
         TextField::with_interaction(self.core.search.clone())
-            .placeholder("Search fonts")
+            .placeholder(self.core.text("Search fonts", "フォントを検索"))
             .leading_symbol(SymbolName::Search)
             .enabled(true)
     }
@@ -534,10 +561,10 @@ impl FontsView {
             self.core.filter_selection.binding(),
             self.core.filter_interaction.clone(),
         )
-        .item(0, "All")
-        .item(1, "User")
-        .item(2, "System")
-        .accessibility_label("Font collection")
+        .item(0, self.core.text("All", "すべて"))
+        .item(1, self.core.text("User", "ユーザー"))
+        .item(2, self.core.text("System", "システム"))
+        .accessibility_label(self.core.text("Font collection", "フォントコレクション"))
         .on_change(move |value| {
             pending.set(Some(Action::Filter(match value {
                 1 => Filter::User,
@@ -562,19 +589,27 @@ impl FontsView {
             .faces
             .first()
             .map(|face| face.family.as_str())
-            .unwrap_or("this font");
+            .unwrap_or(self.core.text("this font", "このフォント"));
         let short_name = name.chars().take(40).collect::<String>();
         let short_name = if name.chars().count() > 40 {
             format!("{short_name}…")
         } else {
             short_name
         };
-        Dialog::new().accessibility_label("Remove font file").content(VStack::new().alignment(StackAlignment::Stretch).gap(StackGap::Medium)
-            .child(Text::styled("Remove Font?",TextRole::TitleSmall))
-            .child(Text::body(format!("“{short_name}” will be removed from your fonts. This file contains {} {}. System fonts are kept.",file.faces.len(),if file.faces.len()==1 {"typeface"}else{"typefaces"})))
+        let count = file.faces.len();
+        let description = match self.core.language {
+            Language::English => {
+                let noun = if count == 1 { "typeface" } else { "typefaces" };
+                format!("“{short_name}” will be removed from your fonts. This file contains {count} {noun}. System fonts are kept.")
+            }
+            Language::Japanese => format!("「{short_name}」を削除します。このファイルには{count}種類の書体が含まれます。システムフォントは保持されます。"),
+        };
+        Dialog::new().accessibility_label(self.core.text("Remove font file", "フォントファイルを削除")).content(VStack::new().alignment(StackAlignment::Stretch).gap(StackGap::Medium)
+            .child(Text::styled(self.core.text("Remove Font?", "フォントを削除しますか？"),TextRole::TitleSmall))
+            .child(Text::body(description))
             .child(HStack::new().alignment(StackAlignment::Center).gap(StackGap::Small)
-                .child(self.core.button("Cancel",Action::CancelRemove).style(ButtonStyle::Standard))
-                .child(self.core.button("Remove Font",Action::ConfirmRemove).style(ButtonStyle::Danger))))
+                .child(self.core.button(self.core.text("Cancel", "キャンセル"),Action::CancelRemove).style(ButtonStyle::Standard))
+                .child(self.core.button(self.core.text("Remove Font", "フォントを削除"),Action::ConfirmRemove).style(ButtonStyle::Danger))))
     }
 }
 impl FontsView {
@@ -599,23 +634,21 @@ impl FontsView {
             Surface::pane().content(self.detail()).paint(detail, c);
         }
         fill(f.footer, c.theme.colors.surface_subtle, c);
+        let families = model.families.len();
+        let files = model.catalogue.files.len();
         let status = if model.loading {
-            "Reading fonts…".into()
+            self.core.text("Reading fonts…", "フォントを読み込み中…").into()
         } else if self.core.locations.user.is_none() {
-            "Read-only library · User font storage is unavailable.".into()
+            self.core.text("Read-only library · User font storage is unavailable.", "読み取り専用 · ユーザーフォントの保存先を利用できません。").into()
         } else if !model.notice.is_empty() {
             model.notice.clone()
-        } else if !model.catalogue.warnings.is_empty() {
-            format!(
-                "{} families · Some font files could not be read.",
-                model.families.len()
-            )
         } else {
-            format!(
-                "{} families · {} font files",
-                model.families.len(),
-                model.catalogue.files.len()
-            )
+            match (self.core.language, model.catalogue.warnings.is_empty()) {
+                (Language::English, true) => format!("{families} families · {files} font files"),
+                (Language::English, false) => format!("{families} families · Some font files could not be read."),
+                (Language::Japanese, true) => format!("{families}ファミリー · {files}ファイル"),
+                (Language::Japanese, false) => format!("{families}ファミリー · 一部のフォントを読み込めませんでした。"),
+            }
         };
         Padding::symmetric(c.theme.spacing.medium, 0.0)
             .content(
@@ -783,7 +816,11 @@ impl FamilyList {
             .clone();
         let pending = self.core.pending.clone();
         let styles = family.faces.len();
-        let description = if styles == 1 { "1 style".into() } else { format!("{styles} styles") };
+        let description = match (self.core.language, styles) {
+            (Language::English, 1) => "1 style".into(),
+            (Language::English, _) => format!("{styles} styles"),
+            (Language::Japanese, _) => format!("{styles}スタイル"),
+        };
         ListRow::with_interaction(interaction, &family.name)
             .subtitle(description)
             .single_line(true)
@@ -824,9 +861,9 @@ impl View for FamilyList {
         let entries = self.entries();
         if entries.is_empty() {
             Text::body(if self.core.model.borrow().loading {
-                "Reading fonts…"
+                self.core.text("Reading fonts…", "フォントを読み込み中…")
             } else {
-                "No fonts match. Try another search or collection."
+                self.core.text("No fonts match. Try another search or collection.", "一致するフォントがありません。検索語やコレクションを変えてください。")
             })
             .color(c.theme.colors.text_secondary)
             .paint(
@@ -895,14 +932,14 @@ impl Detail {
                 stack
                     .child(Text::styled(
                         if model.loading {
-                            "Reading font library…"
+                            self.0.text("Reading font library…", "フォントライブラリを読み込み中…")
                         } else {
-                            "Select a font"
+                            self.0.text("Select a font", "フォントを選択")
                         },
                         TextRole::TitleSmall,
                     ))
                     .child(Text::body(
-                        "Browse your font families or install a TrueType or OpenType font file.",
+                        self.0.text("Browse your font families or install a TrueType or OpenType font file.", "フォントを選ぶか、TrueTypeまたはOpenTypeファイルをインストールしてください。"),
                     )),
             );
         };
@@ -930,9 +967,9 @@ impl Detail {
                     "{} · {}",
                     face.style,
                     if opened.is_some() {
-                        "Opened file"
+                        self.0.text("Opened file", "開いたファイル")
                     } else {
-                        model::scope_label(file.scope)
+                        self.0.scope_label(file.scope)
                     }
                 ))
                 .color(theme.colors.text_secondary),
@@ -948,12 +985,12 @@ impl Detail {
                         .button(
                             if let Some(installed) = installed {
                                 if installed.enabled {
-                                    "Installed"
+                                    self.0.text("Installed", "インストール済み")
                                 } else {
-                                    "Installed · Disabled"
+                                    self.0.text("Installed · Disabled", "インストール済み · 無効")
                                 }
                             } else {
-                                "Install"
+                                self.0.text("Install", "インストール")
                             },
                             Action::InstallPreview,
                         )
@@ -988,9 +1025,9 @@ impl Detail {
                                     .as_ref()
                                     .is_some_and(|preview| preview.file.path == font.path)
                                 {
-                                    "Opened file"
+                                    self.0.text("Opened file", "開いたファイル")
                                 } else {
-                                    model::scope_label(font.scope)
+                                    self.0.scope_label(font.scope)
                                 }
                             ),
                             Action::Face(key.clone()),
@@ -1000,7 +1037,7 @@ impl Detail {
                         button = button.style(ButtonStyle::Standard);
                     }
                     styles =
-                        styles.child(button.layout().width(148.0).height(30.0).flex_shrink(0.0));
+                        styles.child(button.layout().flex_shrink(0.0));
                 }
             }
             stack = stack.child(
@@ -1008,12 +1045,12 @@ impl Detail {
                     .axis(ScrollAxis::Horizontal)
                     .content(styles)
                     .layout()
-                    .height(44.0),
+                    .height(theme.controls.height + theme.spacing.small * 2.0),
             );
         }
         stack = stack.child(
             TextField::with_interaction(self.0.specimen.clone())
-                .placeholder("Type your preview text")
+                .placeholder(self.0.text("Type your preview text", "プレビューするテキストを入力"))
                 .layout()
                 .height(theme.controls.height),
         );
@@ -1021,8 +1058,8 @@ impl Detail {
             HStack::new()
                 .alignment(StackAlignment::Center)
                 .gap(StackGap::Small)
-                .child(self.0.button("English", Action::English))
-                .child(self.0.button("Japanese", Action::Japanese))
+                .child(self.0.button(self.0.text("English", "英語"), Action::English))
+                .child(self.0.button(self.0.text("Japanese", "日本語"), Action::Japanese))
                 .child(
                     Text::caption(format!("{:.0} px", self.0.size.get()))
                         .layout()
@@ -1041,7 +1078,7 @@ impl Detail {
         );
         let text = self.0.specimen.value();
         let text = if text.is_empty() {
-            ENGLISH.into()
+            self.0.text(ENGLISH, JAPANESE).into()
         } else {
             text
         };
@@ -1055,7 +1092,7 @@ impl Detail {
         ));
         if !face.japanese {
             stack = stack.child(
-                Text::caption("Missing characters may use fallback fonts.")
+                Text::caption(self.0.text("Missing characters may use fallback fonts.", "未収録の文字には代替フォントが使われることがあります。"))
                     .color(theme.colors.text_secondary),
             );
         }
@@ -1067,42 +1104,42 @@ impl Detail {
                 .filter(|font| font.scope != fonts::Scope::User)
                 .any(|font| font.faces.iter().any(|other| other.family == face.family))
         {
-            stack=stack.child(Text::caption("A system font shares this family name. The OS interface keeps its system font.").color(theme.colors.text_secondary));
+            stack=stack.child(Text::caption(self.0.text("A system font shares this family name. The OS interface keeps its system font.", "同じファミリー名のシステムフォントがあります。システム画面のフォントは変わりません。")).color(theme.colors.text_secondary));
         }
         if !file.enabled && opened.is_none() {
             stack = stack.child(
-                Text::caption("Disabled · Preview only; unavailable to normal font selection.")
+                Text::caption(self.0.text("Disabled · Preview only; unavailable to normal font selection.", "無効 · プレビュー専用です。ほかのアプリでは選択できません。"))
                     .color(theme.colors.text_secondary),
             );
         }
         stack = stack
             .child(Divider::new())
-            .child(info("Full name", &face.full_name, theme))
+            .child(info(self.0.text("Full name", "正式名"), &face.full_name, theme))
             .child(info(
-                "Collection",
+                self.0.text("Collection", "コレクション"),
                 if opened.is_some() {
-                    "Opened file"
+                    self.0.text("Opened file", "開いたファイル")
                 } else {
-                    model::scope_label(file.scope)
+                    self.0.scope_label(file.scope)
                 },
                 theme,
             ))
             .child(info(
-                "Typeface",
+                self.0.text("Typeface", "書体"),
                 if face.variable {
-                    "Variable"
+                    self.0.text("Variable", "可変")
                 } else if face.monospaced {
-                    "Monospaced"
+                    self.0.text("Monospaced", "等幅")
                 } else {
-                    "Proportional"
+                    self.0.text("Proportional", "プロポーショナル")
                 },
                 theme,
             ))
-            .child(info("Glyphs", face.glyphs.to_string(), theme))
+            .child(info(self.0.text("Glyphs", "グリフ数"), face.glyphs.to_string(), theme))
             .child(info(
-                "Format",
+                self.0.text("Format", "形式"),
                 if filename.ends_with(".ttc") || filename.ends_with(".otc") {
-                    "Font collection"
+                    self.0.text("Font collection", "フォントコレクション")
                 } else if filename.ends_with(".otf") {
                     "OpenType"
                 } else {
@@ -1111,7 +1148,7 @@ impl Detail {
                 theme,
             ))
             .child(info(
-                "File size",
+                self.0.text("File size", "ファイルサイズ"),
                 format!("{:.1} MiB", file.bytes as f64 / (1024.0 * 1024.0)),
                 theme,
             ));
@@ -1124,9 +1161,9 @@ impl Detail {
                         self.0
                             .button(
                                 if file.enabled {
-                                    "Disable Font"
+                                    self.0.text("Disable Font", "フォントを無効化")
                                 } else {
-                                    "Enable Font"
+                                    self.0.text("Enable Font", "フォントを有効化")
                                 },
                                 Action::Toggle,
                             )
@@ -1135,16 +1172,16 @@ impl Detail {
                     )
                     .child(
                         self.0
-                            .button("Remove Font…", Action::AskRemove)
+                            .button(self.0.text("Remove Font…", "フォントを削除…"), Action::AskRemove)
                             .enabled(!model.loading),
                     ),
             );
         } else if opened.is_none() {
             stack = stack.child(
                 Text::caption(if file.scope == fonts::Scope::User {
-                    "Externally managed font. Import it to manage a copy in Fonts."
+                    self.0.text("Externally managed font. Import it to manage a copy in Fonts.", "外部で管理されているフォントです。ここで管理するにはコピーをインポートしてください。")
                 } else {
-                    "System and shared font files are protected."
+                    self.0.text("System and shared font files are protected.", "システムフォントと共有フォントは保護されています。")
                 })
                 .color(theme.colors.text_secondary),
             );
@@ -1178,9 +1215,14 @@ impl View for Specimen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model;
     use appcore::viewkit::draw_command::{DisplayList, DrawCommand};
     use appcore::viewkit::typography::{TextMeasurer, Typography};
     fn fixture() -> FontsView {
+        fixture_with_language(Language::English)
+    }
+
+    fn fixture_with_language(language: Language) -> FontsView {
         let root = PathBuf::from(
             std::env::var_os("MOCHIOS_PREVIEW_FONTS_SYSTEM").expect("test font directory"),
         );
@@ -1191,8 +1233,48 @@ mod tests {
         };
         let mut model = Model::new();
         model.update(fonts::catalogue(&locations), "Inter", None);
-        FontsView::with_model(model, locations)
+        FontsView::with_model(model, locations, language)
     }
+    #[test]
+    fn system_language_drives_compact_and_split_fonts_ui_without_changing_font_names() {
+        for (language, title, search, filter, detail_label, sample) in [
+            (Language::English, "Fonts", "Search fonts", "All", "Full name", ENGLISH),
+            (Language::Japanese, "フォント", "フォントを検索", "すべて", "正式名", JAPANESE),
+        ] {
+            let view = fixture_with_language(language);
+            assert_eq!(view.window_title(), title);
+            assert_eq!(view.core.specimen.value(), sample);
+            let family = view.core.model.borrow().selected_face().unwrap().1.family.clone();
+            for theme in [&Theme::LIGHT, &Theme::DARK] {
+                for width in [520.0, 1000.0] {
+                    let bounds = rect(0.0, 0.0, width, 880.0);
+                    let mut list = DisplayList::new();
+                    let mut measurer = TextMeasurer::new();
+                    view.core.model.borrow_mut().detail_open = false;
+                    view.paint(bounds, &mut PaintContext::new(
+                        &mut list, theme, &Typography::DEFAULT, &mut measurer,
+                    ));
+                    for label in [title, search, filter, family.as_str()] {
+                        assert!(has_drawn_label(&list, label), "{language:?}, {width}: {label}");
+                    }
+                    let mut list = DisplayList::new();
+                    view.core.model.borrow_mut().detail_open = true;
+                    Detail(view.core.clone()).paint(bounds, &mut PaintContext::new(
+                        &mut list, theme, &Typography::DEFAULT, &mut measurer,
+                    ));
+                    for label in [detail_label, family.as_str(), sample] {
+                        assert!(has_drawn_label(&list, label), "{language:?}, {width}: {label}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn has_drawn_label(list: &DisplayList, label: &str) -> bool {
+        list.commands().iter().any(|command| matches!(command,
+            DrawCommand::DrawText { command } if command.text == label))
+    }
+
     #[test]
     fn file_open_previews_before_installing_and_reports_existing_fonts() {
         let source = fixture().core.model.borrow().catalogue.files[0]
@@ -1205,7 +1287,7 @@ mod tests {
             shared: vec![],
             user: Some(root.clone()),
         };
-        let view = FontsView::with_model(Model::new(), locations);
+        let view = FontsView::with_model(Model::new(), locations, Language::English);
         fn settle(view: &FontsView) {
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {

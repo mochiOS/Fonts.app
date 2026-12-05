@@ -23,4 +23,4 @@ document_extensions = ["ttf", "otf", "ttc", "otc"]
 [[binary]]
 path = "/system/applications/Fonts.app/entry.elf"
 kind = "application"
-requires = ["fs.read.all", "fs.write.user", "ipc.client", "ipc.server", "window.create"]
+requires = ["fs.read.all", "fs.write.user", "ipc.client", "ipc.server", "settings.read", "window.create"]

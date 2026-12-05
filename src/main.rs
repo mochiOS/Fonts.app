@@ -26,7 +26,7 @@ impl App for FontsApp {
         app
     }
     fn window(&self) -> WindowOptions {
-        WindowOptions::new("Fonts")
+        WindowOptions::new(self.view.window_title())
             .size(1000.0, 700.0)
             .resizable(true)
     }

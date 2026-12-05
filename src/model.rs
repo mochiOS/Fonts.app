@@ -181,13 +181,6 @@ impl Model {
         self.face.as_ref().and_then(|key| self.resolve(key))
     }
 }
-pub fn scope_label(scope: Scope) -> &'static str {
-    match scope {
-        Scope::System => "System",
-        Scope::Shared => "Shared",
-        Scope::User => "User",
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
