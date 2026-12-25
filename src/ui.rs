@@ -18,7 +18,6 @@ const ENGLISH: &str = "The quick brown fox jumps over the lazy dog.";
 const JAPANESE: &str = "あーかい狐と緑のたっぬっき～";
 #[cfg(test)]
 const ROW: f32 = Theme::LIGHT.layout.settings_row_height;
-const COMPACT_WIDTH: f32 = 720.0;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Action {
     Refresh,
@@ -414,7 +413,7 @@ impl Frames {
             bounds.size.width,
             bounds.size.height - top - bottom,
         );
-        let (sidebar, detail) = if bounds.size.width < COMPACT_WIDTH {
+        let (sidebar, detail) = if bounds.size.width < theme.layout.content_max_width {
             ((!detail).then_some(body), detail.then_some(body))
         } else {
             let (sidebar, _, detail) =
@@ -442,7 +441,7 @@ fn split<Sidebar, Detail>(
     theme: &Theme,
 ) -> NavigationSplitView<Sidebar, Detail> {
     NavigationSplitView::new(sidebar, detail)
-        .flexible_sidebar(200.0, theme.layout.navigation_sidebar_width, 280.0)
+        .adaptive_sidebar(theme)
         .minimum_detail_width(420.0)
         .sidebar_insets(EdgeInsets::ZERO)
         .shows_divider(false)
@@ -622,9 +621,9 @@ impl FontsView {
             c.request_redraw_in_at(b, Instant::now() + Duration::from_millis(80));
         }
         fill(b, c.theme.colors.background, c);
-        let compact = b.size.width < COMPACT_WIDTH && model.detail_open;
+        let compact = b.size.width < c.theme.layout.content_max_width && model.detail_open;
         Toolbar::new(self.toolbar(compact)).paint(f.toolbar, c);
-        if b.size.width >= COMPACT_WIDTH {
+        if b.size.width >= c.theme.layout.content_max_width {
             split(FontsSidebar(self.clone()), self.detail(), c.theme).paint(f.body, c);
         } else if let Some(sidebar) = f.sidebar {
             Surface::sidebar()
@@ -718,10 +717,10 @@ impl FontsView {
         }
         let f = Frames::new(b, self.core.model.borrow().detail_open, c.theme());
         let mut result = Toolbar::new(
-            self.toolbar(b.size.width < COMPACT_WIDTH && self.core.model.borrow().detail_open),
+            self.toolbar(b.size.width < c.theme().layout.content_max_width && self.core.model.borrow().detail_open),
         )
         .handle_event(f.toolbar, e, c);
-        if b.size.width >= COMPACT_WIDTH {
+        if b.size.width >= c.theme().layout.content_max_width {
             result = result.merge(
                 split(FontsSidebar(self.clone()), self.detail(), c.theme())
                     .handle_event(f.body, e, c),
@@ -916,7 +915,7 @@ fn info(label: &str, value: impl Into<String>, theme: &Theme) -> HStack {
             Text::caption(label)
                 .color(theme.colors.text_secondary)
                 .layout()
-                .width(104.0)
+                .width(theme.layout.compact_form_control_width)
                 .flex_shrink(0.0),
         )
         .child(Text::body(value.into()).layout().flex_grow(1.0))
@@ -1063,7 +1062,7 @@ impl Detail {
                 .child(
                     Text::caption(format!("{:.0} px", self.0.size.get()))
                         .layout()
-                        .width(44.0),
+                        .width(theme.controls.touch_height),
                 )
                 .child(
                     Slider::with_interaction(
@@ -1729,7 +1728,7 @@ mod tests {
     fn virtualized_rows_share_the_theme_row_height_in_measurement_and_painting() {
         let view = fixture();
         let mut theme = Theme::LIGHT;
-        theme.layout.settings_row_height = 56.0;
+        theme.layout.settings_row_height = 64.0;
         let bounds = rect(0.0, 0.0, 300.0, 200.0);
         let family_list = FamilyList {
             core: view.core.clone(),
@@ -1888,7 +1887,7 @@ mod tests {
                 DrawCommand::FillRoundedRect { rect, color, .. } if *color == theme.text_field.background
                     && rect.size.height == theme.controls.height
                     && rect.contains(command.bounds.origin)
-                    && (command.bounds.origin.y + command.line_height * 0.5 - (rect.origin.y + rect.size.height * 0.5)).abs() < 0.01
+                    && (command.bounds.origin.y + command.line_height * 0.5 - (rect.origin.y + rect.size.height * 0.5 + theme.text_field.text_offset_y)).abs() < 0.01
             )));
         }
     }
