@@ -1,3 +1,5 @@
+use appcore::viewkit::theme::component_metrics::type_sample as ui_size;
+use appcore::viewkit::theme::SpacingTokens as UiSpacing;
 use crate::model::{FaceKey, Filter, Model};
 use appcore::fonts::{self, Catalogue, FontFile, Locations};
 use appcore::localization::Language;
@@ -442,7 +444,7 @@ fn split<Sidebar, Detail>(
 ) -> NavigationSplitView<Sidebar, Detail> {
     NavigationSplitView::new(sidebar, detail)
         .adaptive_sidebar(theme)
-        .minimum_detail_width(420.0)
+        .minimum_detail_width(ui_size::DETAIL_MIN)
         .sidebar_insets(EdgeInsets::ZERO)
         .shows_divider(false)
 }
@@ -500,7 +502,7 @@ impl FontsView {
                 buttons: RefCell::new(BTreeMap::new()),
                 search: TextFieldInteractionState::new(),
                 specimen,
-                size: State::new(36.0),
+                size: State::new(ui_size::INITIAL_SIZE),
                 filter_selection: State::new(0),
                 filter_interaction: SegmentedControlInteractionState::new(),
                 size_interaction: SliderInteractionState::new(),
@@ -663,13 +665,13 @@ impl FontsView {
         drop(model);
         if self.core.removal.borrow().is_some() {
             fill(b, c.theme.shell.scrim, c);
-            let width = (b.size.width - 32.0).clamp(0.0, 440.0);
+            let width = (b.size.width - UiSpacing::DEFAULT.double_extra_large).clamp(0.0, ui_size::DIALOG_WIDTH);
             self.confirmation().paint(
                 rect(
                     b.origin.x + (b.size.width - width) * 0.5,
-                    b.origin.y + (b.size.height - 240.0).max(0.0) * 0.5,
+                    b.origin.y + (b.size.height - ui_size::DIALOG_HEIGHT).max(0.0) * 0.5,
                     width,
-                    240.0_f32.min(b.size.height),
+                    ui_size::DIALOG_HEIGHT.min(b.size.height),
                 ),
                 c,
             );
@@ -695,10 +697,10 @@ impl FontsView {
         }
         if self.core.removal.borrow().is_some() {
             let modal = rect(
-                b.origin.x + (b.size.width - (b.size.width - 32.0).min(440.0)) * 0.5,
-                b.origin.y + (b.size.height - 240.0).max(0.0) * 0.5,
-                (b.size.width - 32.0).min(440.0),
-                240.0_f32.min(b.size.height),
+                b.origin.x + (b.size.width - (b.size.width - UiSpacing::DEFAULT.double_extra_large).min(ui_size::DIALOG_WIDTH)) * 0.5,
+                b.origin.y + (b.size.height - ui_size::DIALOG_HEIGHT).max(0.0) * 0.5,
+                (b.size.width - UiSpacing::DEFAULT.double_extra_large).min(ui_size::DIALOG_WIDTH),
+                ui_size::DIALOG_HEIGHT.min(b.size.height),
             );
             if matches!(
                 e,
@@ -739,7 +741,7 @@ impl FontsView {
             );
         }
         if result == EventResult::Ignored
-            && b.size.width < 720.0
+            && b.size.width < ui_size::SPLIT_WIDTH
             && matches!(
                 e,
                 ViewEvent::KeyPressed {
@@ -867,10 +869,10 @@ impl View for FamilyList {
             .color(c.theme.colors.text_secondary)
             .paint(
                 rect(
-                    b.origin.x + 16.0,
-                    b.origin.y + 12.0,
-                    b.size.width - 32.0,
-                    100.0,
+                    b.origin.x + UiSpacing::DEFAULT.large,
+                    b.origin.y + UiSpacing::DEFAULT.medium,
+                    b.size.width - UiSpacing::DEFAULT.double_extra_large,
+                    ui_size::HEADING_HEIGHT,
                 ),
                 c,
             );
@@ -1069,7 +1071,7 @@ impl Detail {
                         self.0.size.binding(),
                         self.0.size_interaction.clone(),
                     )
-                    .range(12.0..=96.0)
+                    .range(ui_size::MIN_SIZE..=ui_size::MAX_SIZE)
                     .step(1.0)
                     .layout()
                     .flex_grow(1.0),
@@ -1204,7 +1206,7 @@ struct Specimen(Text);
 impl View for Specimen {
     fn measure(&self, c: Constraints, context: &mut MeasureContext<'_>) -> Size {
         let size = self.0.measure(c, context);
-        c.constrain(Size::new(size.width, size.height.max(180.0)))
+        c.constrain(Size::new(size.width, size.height.max(ui_size::SAMPLE_HEIGHT)))
     }
     fn paint(&self, b: Rect, c: &mut PaintContext<'_>) {
         self.0.paint(b, c);
