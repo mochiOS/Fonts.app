@@ -27,7 +27,7 @@ impl App for FontsApp {
     }
     fn window(&self) -> WindowOptions {
         WindowOptions::new(self.view.window_title())
-            .size(1000.0, 700.0)
+            .size_profile(appcore::viewkit::app::WindowProfile::Gallery)
             .resizable(true)
     }
     fn body(&self, _: &ViewContext) -> Self::Body {
